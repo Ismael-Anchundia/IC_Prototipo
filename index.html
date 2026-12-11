@@ -1,0 +1,387 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PlanIA EGB</title>
+<meta name="description" content="Prototipo para comparar planificaciones microcurriculares generadas con solicitud directa (zero-shot) y con RAG, evaluarlas a ciegas con una rúbrica docente y analizar los resultados.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=Fraunces:opsz,wght@9..144,600&display=swap">
+<style>
+/* Layout: barra superior con pestañas; cada vista es una mesa de trabajo de una columna que se divide en dos en pantallas anchas */
+:root{
+  --bg:#f5f6f3; --panel:#ffffff; --ink:#1d2321; --muted:#5d6a66; --line:#d9dfdb;
+  --acc:#1f5c4a; --acc-soft:#e3efe9; --rag:#8a4b0f; --rag-soft:#f6ead9; --zs:#2f4f86; --zs-soft:#e5ebf6;
+  --warn:#9a5b00; --warn-soft:#fff4dc; --ok:#1f6b3a; --bad:#a3302a;
+  --f-display:"Fraunces",Georgia,serif; --f-body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif; --f-mono:"IBM Plex Mono",ui-monospace,Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#141917; --panel:#1c2320; --ink:#e6ece9; --muted:#9aa9a4; --line:#2f3a36;
+  --acc:#7cc4a8; --acc-soft:#203a31; --rag:#e7a865; --rag-soft:#3a2b19; --zs:#93b0e8; --zs-soft:#1e2a40;
+  --warn:#f0c062; --warn-soft:#3a3018; --ok:#7fd39b; --bad:#f08a83; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#141917; --panel:#1c2320; --ink:#e6ece9; --muted:#9aa9a4; --line:#2f3a36;
+  --acc:#7cc4a8; --acc-soft:#203a31; --rag:#e7a865; --rag-soft:#3a2b19; --zs:#93b0e8; --zs-soft:#1e2a40;
+  --warn:#f0c062; --warn-soft:#3a3018; --ok:#7fd39b; --bad:#f08a83; color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.55 var(--f-body)}
+header{background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+.wrap{max-width:1120px;margin:0 auto;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.top{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px;padding-block:14px 6px}
+.brand{font:600 22px/1.2 var(--f-display);letter-spacing:-.01em}
+.sub{color:var(--muted);font-size:13px}
+nav{display:flex;gap:4px;overflow-x:auto;padding-bottom:0}
+nav a{padding:10px 12px;color:var(--muted);text-decoration:none;border-bottom:3px solid transparent;white-space:nowrap;font-weight:500;font-size:14px}
+nav a[aria-current="page"]{color:var(--ink);border-bottom-color:var(--acc)}
+nav a:focus-visible,button:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+main{padding-block:20px 48px}
+h1{font:600 26px/1.2 var(--f-display);margin:0 0 6px;text-wrap:balance}
+h2{font:600 17px/1.3 var(--f-body);margin:0 0 10px}
+h3{font:600 14px/1.3 var(--f-body);margin:14px 0 6px}
+p{margin:0 0 10px;max-width:72ch}
+.lead{color:var(--muted);margin-bottom:16px}
+.grid{display:grid;gap:16px;grid-template-columns:1fr}
+@media (min-width:900px){.grid.two{grid-template-columns:minmax(0,5fr) minmax(0,7fr)}.grid.half{grid-template-columns:1fr 1fr}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;min-width:0}
+.note{background:var(--warn-soft);color:var(--ink);border-left:4px solid var(--warn);padding:10px 12px;border-radius:6px;font-size:13.5px;margin:0 0 16px}
+.label{font-size:11.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:600}
+.mono{font-family:var(--f-mono);font-size:12.5px}
+.list{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.list button{width:100%;text-align:left;background:transparent;border:1px solid var(--line);border-radius:8px;padding:9px 10px;color:var(--ink);font:inherit;cursor:pointer;display:grid;grid-template-columns:auto 1fr auto;gap:2px 10px;align-items:start}
+.list button[aria-pressed="true"]{border-color:var(--acc);background:var(--acc-soft)}
+.code{font:500 12.5px var(--f-mono);color:var(--acc)}
+.dots{display:flex;gap:4px}
+.dot{width:10px;height:10px;border-radius:50%;border:1.5px solid var(--line)}
+.dot.zs{background:var(--zs);border-color:var(--zs)} .dot.rag{background:var(--rag);border-color:var(--rag)}
+.small{font-size:13px;color:var(--muted)}
+.btn{font:600 14px var(--f-body);border-radius:8px;padding:9px 14px;border:1px solid var(--acc);background:var(--acc);color:var(--panel);cursor:pointer}
+.btn.ghost{background:transparent;color:var(--acc)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+textarea{width:100%;min-height:120px;font:12.5px/1.5 var(--f-mono);background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:10px;resize:vertical}
+textarea[readonly]{opacity:.85}
+.pill{display:inline-block;font-size:12px;font-weight:600;padding:2px 9px;border-radius:999px}
+.pill.zs{background:var(--zs-soft);color:var(--zs)} .pill.rag{background:var(--rag-soft);color:var(--rag)}
+.pill.ok{background:var(--acc-soft);color:var(--ok)} .pill.warn{background:var(--warn-soft);color:var(--warn)}
+.cols{display:grid;gap:12px;grid-template-columns:1fr}
+@media (min-width:720px){.cols{grid-template-columns:1fr 1fr}}
+.out{border:1px solid var(--line);border-radius:8px;padding:12px;min-width:0}
+.out.zs{border-top:4px solid var(--zs)} .out.rag{border-top:4px solid var(--rag)}
+.plan{white-space:pre-wrap;font-size:13.5px}
+.frag{background:var(--rag-soft);border-radius:6px;padding:8px 10px;font-size:13px;margin:6px 0}
+.tbl{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
+th,td{border-bottom:1px solid var(--line);padding:7px 8px;text-align:left;vertical-align:top}
+th{font-weight:600;color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.04em}
+.rub{display:grid;gap:10px}
+.dim{border:1px solid var(--line);border-radius:8px;padding:10px}
+.scale{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.scale label{display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:8px;padding:6px 10px;cursor:pointer;font-size:13px}
+.scale input:checked+span{font-weight:700;color:var(--acc)}
+.kpis{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
+.kpi .v{font:600 26px/1.1 var(--f-display)}
+.bar{height:10px;border-radius:5px;background:var(--line);overflow:hidden}
+.bar i{display:block;height:100%}
+svg text{fill:var(--muted);font:11px var(--f-body)}
+.hide{display:none}
+@media (prefers-reduced-motion:no-preference){.card{transition:border-color .15s}}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap top">
+    <div class="brand">PlanIA EGB</div>
+    <div class="sub">Prototipo · solicitud directa (zero-shot) frente a RAG para planificaciones microcurriculares de Lengua y Literatura, EGB Superior</div>
+  </div>
+  <div class="wrap"><nav aria-label="Secciones">
+    <a href="#generacion">1. Destrezas y generación</a>
+    <a href="#registro">2. Registro</a>
+    <a href="#evaluacion">3. Evaluación ciega</a>
+    <a href="#resultados">4. Resultados</a>
+  </nav></div>
+</header>
+
+<main class="wrap">
+
+<!-- ============ 1. GENERACIÓN ============ -->
+<section id="v-generacion">
+  <h1>Destrezas y generación</h1>
+  <p class="lead">Vista del investigador. Se elige una destreza, se revisan los fragmentos curriculares que recupera el sistema por su código y se generan las dos condiciones con la misma instrucción base.</p>
+  <p class="note"><b>Modo prototipo:</b> no se llama a la API del modelo. Las planificaciones son ejemplos ilustrativos armados con una plantilla para mostrar el flujo; los enunciados de las destrezas son extractos del currículo [7] y los textos literales de los criterios se cargarán en la fase 1.</p>
+  <div class="grid two">
+    <div class="card">
+      <h2>Destrezas de la muestra (8)</h2>
+      <p class="small">Selección de ejemplo que cubre los cinco bloques; la muestra definitiva se fija en la fase 1 (OE1).</p>
+      <ul class="list" id="lista"></ul>
+    </div>
+    <div class="card">
+      <div class="row" style="justify-content:space-between">
+        <h2 id="d-titulo" style="margin:0">—</h2>
+        <span class="pill warn" id="estadoConfig">Configuración abierta</span>
+      </div>
+      <p class="small" id="d-bloque"></p>
+      <h3>Instrucción base (igual en ambas condiciones)</h3>
+      <textarea id="base" aria-label="Instrucción base"></textarea>
+      <div class="row" style="margin-top:8px">
+        <button class="btn ghost" id="congelar">Congelar instrucción y parámetros</button>
+        <span class="small mono" id="params">modelo claude-sonnet-5-5 · API 2026-10-21 · max_tokens 2000 · sin historial</span>
+      </div>
+      <h3>Fragmentos recuperados por código (solo condición RAG)</h3>
+      <div id="frags"></div>
+      <div class="row" style="margin-top:10px">
+        <button class="btn" id="generar" disabled>Generar ambas condiciones</button>
+        <span class="small" id="msgGen">Congele la configuración para habilitar la generación.</span>
+      </div>
+    </div>
+  </div>
+  <div class="card" style="margin-top:16px">
+    <h2>Salidas de la destreza seleccionada</h2>
+    <div class="cols" id="salidas"><p class="small">Aún no se ha generado esta destreza.</p></div>
+  </div>
+</section>
+
+<!-- ============ 2. REGISTRO ============ -->
+<section id="v-registro" class="hide">
+  <h1>Registro de generaciones</h1>
+  <p class="lead">Cada generación guarda el prompt completo, los fragmentos usados, el modelo devuelto por la API, la versión, los parámetros, la fecha y la respuesta. Con 8 destrezas y 2 condiciones se esperan 16 registros.</p>
+  <div class="kpis" style="margin-bottom:16px">
+    <div class="card kpi"><div class="label">Generaciones</div><div class="v" id="k-gen">0 / 16</div></div>
+    <div class="card kpi"><div class="label">Registro completo</div><div class="v" id="k-comp">—</div></div>
+    <div class="card kpi"><div class="label">Tokens estimados</div><div class="v" id="k-tok">0</div><div class="small">Presupuesto del estudio: unos 10 USD</div></div>
+  </div>
+  <div class="row" style="margin-bottom:10px"><button class="btn ghost" id="genTodo">Generar las 16 (demostración)</button><button class="btn ghost" id="csv">Ver CSV del registro</button></div>
+  <div class="card tbl"><table><thead><tr><th>ID</th><th>Destreza</th><th>Condición</th><th>Modelo</th><th>Fecha</th><th>Fragmentos</th><th>Tokens</th><th>Completo</th></tr></thead><tbody id="tReg"></tbody></table></div>
+  <textarea id="csvOut" class="hide" readonly aria-label="CSV del registro" style="margin-top:12px;min-height:160px"></textarea>
+</section>
+
+<!-- ============ 3. EVALUACIÓN ============ -->
+<section id="v-evaluacion" class="hide">
+  <h1>Evaluación ciega</h1>
+  <p class="lead">Paquete del evaluador. Las 16 planificaciones llevan un código aleatorio y aparecen en orden aleatorio por evaluador; la condición no se muestra. Cada dimensión se califica de 1 a 4.</p>
+  <div class="card" style="margin-bottom:16px">
+    <div class="row">
+      <label class="small" for="evalSel">Evaluador</label>
+      <select id="evalSel"><option>E1</option><option>E2</option><option>E3</option></select>
+      <span class="small mono" id="semilla"></span>
+      <span class="pill ok" id="progreso">0 / 16 evaluadas</span>
+    </div>
+    <p class="small" style="margin-top:8px" id="msgEval"></p>
+  </div>
+  <div class="grid two">
+    <div class="card"><h2>Planificaciones</h2><ul class="list" id="listaEval"></ul></div>
+    <div class="card">
+      <h2 id="e-titulo">Seleccione una planificación</h2>
+      <div class="plan" id="e-texto"></div>
+      <form id="rubrica" class="rub" style="margin-top:12px"></form>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 4. RESULTADOS ============ -->
+<section id="v-resultados" class="hide">
+  <h1>Resultados</h1>
+  <p class="lead">Consolidación por la mediana de los tres docentes y comparación pareada con la prueba de rangos con signo de Wilcoxon (exacta, bilateral, α = 0,05).</p>
+  <p class="note"><b>Datos simulados:</b> esta vista usa puntuaciones inventadas solo para demostrar el cálculo. No son resultados del estudio. Las evaluaciones que usted registre en la pestaña 3 reemplazan a las simuladas de ese evaluador.</p>
+  <div class="kpis" id="kpis"></div>
+  <div class="grid half" style="margin-top:16px">
+    <div class="card"><h2>Alineación curricular por destreza</h2><div id="g1"></div></div>
+    <div class="card"><h2>Calidad pedagógica por destreza</h2><div id="g2"></div></div>
+  </div>
+  <div class="card tbl" style="margin-top:16px"><h2>Tabla de pares (mediana de 3 docentes)</h2>
+    <table><thead><tr><th>Destreza</th><th>Alineación ZS</th><th>Alineación RAG</th><th>Calidad ZS</th><th>Calidad RAG</th></tr></thead><tbody id="tPares"></tbody></table>
+  </div>
+  <p class="small" style="margin-top:12px">Con ocho pares, los resultados se interpretan como exploratorios. La conclusión sobre qué estrategia produce mejores planificaciones se basa en la rúbrica docente; ROUGE-L, BERTScore y Fernández-Huerta se informan aparte como indicadores complementarios.</p>
+</section>
+</main>
+
+<script>
+/* ---------- datos ---------- */
+const D=[
+ {c:"LL.4.1.1",b:"Lengua y cultura",ce:"CE.LL.4.1",t:"Indagar y explicar los aportes de la cultura escrita al desarrollo histórico, social y cultural de la humanidad."},
+ {c:"LL.4.1.3",b:"Lengua y cultura",ce:"CE.LL.4.2",t:"Indagar sobre las variaciones lingüísticas socioculturales del Ecuador y explicar su influencia en las relaciones sociales."},
+ {c:"LL.4.2.1",b:"Comunicación oral",ce:"CE.LL.4.4",t:"Utilizar recursos de la comunicación oral en contextos de intercambio social, construcción de acuerdos…"},
+ {c:"LL.4.2.2",b:"Comunicación oral",ce:"CE.LL.4.4",t:"Organizar el discurso mediante el uso de las estructuras básicas de la lengua oral…"},
+ {c:"LL.4.3.1",b:"Lectura",ce:"CE.LL.4.5",t:"Comparar, bajo criterios preestablecidos, las relaciones explícitas entre los contenidos de dos o más textos…"},
+ {c:"LL.4.3.6",b:"Lectura",ce:"CE.LL.4.6",t:"Consultar bibliotecas y recursos digitales en la web, con capacidad para analizar la confiabilidad de la fuente."},
+ {c:"LL.4.4.1",b:"Escritura",ce:"CE.LL.4.7",t:"Escribir textos periodísticos y académicos con manejo de su estructura básica…"},
+ {c:"LL.4.5.1",b:"Literatura",ce:"CE.LL.4.8",t:"Interpretar un texto literario desde las características del género al que pertenece."}
+];
+const BASE="Eres docente de Lengua y Literatura de Educación General Básica Superior del Ecuador. Elabora una planificación microcurricular para una clase de décimo año a partir de la destreza indicada. Incluye: objetivo de aprendizaje, actividades (anticipación, construcción y consolidación), recursos y evaluación con su indicador. Responde en español, en máximo una página.";
+const MODELO="claude-sonnet-5-5", API="2026-10-21", MAXT=2000;
+const DIMS=[
+ ["Alineación con la destreza, su criterio e indicadores","1: no se relaciona con la destreza · 4: desarrolla la destreza y la evalúa con su criterio e indicador"],
+ ["Coherencia entre objetivo, actividades y evaluación","1: las partes no se corresponden · 4: cada actividad conduce al objetivo y la evaluación lo verifica"],
+ ["Nivel cognitivo de los objetivos (Bloom revisada)","1: inadecuado para el subnivel · 4: verbo y proceso cognitivo acordes a la destreza"],
+ ["Pertinencia al nivel y al contexto del curso","1: impropio para décimo año · 4: adecuado a la edad y aplicable en un aula ecuatoriana"],
+ ["Claridad y aplicabilidad","1: confuso o incompleto · 4: un docente podría aplicarlo sin cambios"]];
+const S={sel:0,frozen:false,reg:[],ev:{},cur:null};
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
+
+function frags(d){return [
+ ["Criterio de evaluación "+d.ce,"«Texto literal del criterio "+d.ce+", extraído del currículo [7] en la fase 1.»"],
+ ["Indicador de evaluación","«Indicador I."+d.ce.slice(3)+".x asociado, tomado literalmente del currículo [7].»"],
+ ["Orientaciones metodológicas del área","«Fragmento de las orientaciones metodológicas de Lengua y Literatura del currículo [7].»"]];}
+function prompt(d,cond){
+  let p=$("base").value+"\n\nDestreza: "+d.c+". "+d.t;
+  if(cond==="RAG") p+="\n\nContexto curricular (Currículo Priorizado, Ministerio de Educación, 2025):\n"+frags(d).map(f=>"- "+f[0]+": "+f[1]).join("\n");
+  return p;}
+function plan(d,cond){
+  const verbo=d.t.split(" ")[0].toLowerCase();
+  const obj="Objetivo: Al finalizar la clase, los estudiantes podrán "+verbo+" "+d.t.slice(d.t.indexOf(" ")+1).replace(/…$/,"").replace(/\.$/,"")+(cond==="RAG"?", según el criterio "+d.ce+".":".");
+  const act=cond==="RAG"
+   ?"Actividades:\n• Anticipación: pregunta generadora vinculada al bloque «"+d.b+"».\n• Construcción: trabajo en parejas con un texto modelo y una guía que retoma los elementos del criterio "+d.ce+".\n• Consolidación: producto breve y socialización."
+   :"Actividades:\n• Anticipación: lluvia de ideas sobre el tema.\n• Construcción: lectura y explicación del docente con ejemplos.\n• Consolidación: ejercicio individual.";
+  const ev=cond==="RAG"?"Evaluación: lista de cotejo alineada al indicador de "+d.ce+"."
+   :"Evaluación: preguntas de comprobación al final de la clase.";
+  return obj+"\n\n"+act+"\n\nRecursos: texto modelo, pizarra, guía de trabajo.\n\n"+ev;}
+
+/* ---------- vista 1 ---------- */
+function lista(){
+  $("lista").innerHTML=D.map((d,i)=>{
+    const z=S.reg.some(r=>r.d===i&&r.cond==="ZS"), r=S.reg.some(x=>x.d===i&&x.cond==="RAG");
+    return `<li><button aria-pressed="${i===S.sel}" data-i="${i}"><span class="code">${d.c}</span><span>${esc(d.t)}</span><span class="dots" title="Zero-shot / RAG"><i class="dot ${z?"zs":""}"></i><i class="dot ${r?"rag":""}"></i></span><span></span><span class="small">${d.b}</span></button></li>`}).join("");
+  $("lista").querySelectorAll("button").forEach(b=>b.onclick=()=>{S.sel=+b.dataset.i;pintar();});
+}
+function pintar(){
+  const d=D[S.sel];
+  $("d-titulo").textContent=d.c; $("d-bloque").textContent=d.b+" · "+d.t;
+  $("frags").innerHTML=frags(d).map(f=>`<div class="frag"><b>${f[0]}</b><br>${esc(f[1])}</div>`).join("");
+  lista(); salidas();
+}
+function salidas(){
+  const rs=S.reg.filter(r=>r.d===S.sel);
+  if(!rs.length){$("salidas").innerHTML='<p class="small">Aún no se ha generado esta destreza.</p>';return;}
+  $("salidas").innerHTML=["ZS","RAG"].map(c=>{const r=rs.find(x=>x.cond===c);if(!r)return"";
+    return `<div class="out ${c==="ZS"?"zs":"rag"}"><div class="row" style="justify-content:space-between"><span class="pill ${c==="ZS"?"zs":"rag"}">${c==="ZS"?"Solicitud directa (zero-shot)":"RAG con fragmentos curriculares"}</span><span class="small mono">${r.id}</span></div>
+    <p class="small" style="margin-top:6px">Ejemplo ilustrativo, no generado por el modelo.</p><div class="plan">${esc(r.resp)}</div></div>`}).join("");
+}
+function generar(i){
+  const d=D[i]; const ahora=new Date().toISOString().slice(0,19).replace("T"," ");
+  ["ZS","RAG"].forEach(c=>{
+    if(S.reg.some(r=>r.d===i&&r.cond===c))return;
+    const p=prompt(d,c), resp=plan(d,c);
+    S.reg.push({id:"G"+String(S.reg.length+1).padStart(2,"0"),d:i,cond:c,modelo:MODELO,api:API,max:MAXT,fecha:ahora,prompt:p,frag:c==="RAG"?3:0,resp,tok:Math.round((p.length+resp.length)/4)});
+  });
+}
+$("congelar").onclick=()=>{S.frozen=true;$("base").readOnly=true;$("congelar").disabled=true;$("estadoConfig").textContent="Configuración congelada";$("estadoConfig").className="pill ok";$("generar").disabled=false;$("genTodo").disabled=false;$("msgGen").textContent="Se generará una vez por condición, sin historial.";};
+$("generar").onclick=()=>{generar(S.sel);pintar();registro();};
+
+/* ---------- vista 2 ---------- */
+function registro(){
+  $("k-gen").textContent=S.reg.length+" / 16";
+  const comp=S.reg.filter(r=>r.prompt&&r.modelo&&r.api&&r.fecha&&r.resp).length;
+  $("k-comp").textContent=S.reg.length?Math.round(100*comp/S.reg.length)+" %":"—";
+  $("k-tok").textContent=S.reg.reduce((a,r)=>a+r.tok,0).toLocaleString("es-EC");
+  $("tReg").innerHTML=S.reg.map(r=>`<tr><td class="mono">${r.id}</td><td class="mono">${D[r.d].c}</td><td><span class="pill ${r.cond==="ZS"?"zs":"rag"}">${r.cond}</span></td><td class="mono">${r.modelo}</td><td class="mono">${r.fecha}</td><td>${r.frag}</td><td>${r.tok}</td><td>Sí</td></tr>`).join("")||'<tr><td colspan="8" class="small">Sin generaciones. Congele la configuración en la pestaña 1.</td></tr>';
+}
+$("genTodo").disabled=true;
+$("genTodo").onclick=()=>{D.forEach((_,i)=>generar(i));registro();pintar();evalInit();};
+$("csv").onclick=()=>{const o=$("csvOut");o.classList.remove("hide");
+  o.value="id,destreza,condicion,modelo,version_api,max_tokens,fecha,n_fragmentos,tokens\n"+S.reg.map(r=>[r.id,D[r.d].c,r.cond,r.modelo,r.api,r.max,r.fecha,r.frag,r.tok].join(",")).join("\n");};
+
+/* ---------- vista 3 ---------- */
+function rng(seed){return()=>{seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+const SEM={E1:2026,E2:4711,E3:9050};
+function paquete(ev){
+  const items=[];D.forEach((d,i)=>["ZS","RAG"].forEach(c=>items.push({d:i,cond:c})));
+  const r=rng(SEM[ev]);for(let i=items.length-1;i>0;i--){const j=Math.floor(r()*(i+1));[items[i],items[j]]=[items[j],items[i]];}
+  return items.map((it,k)=>({...it,cod:"P"+String(k+1).padStart(2,"0")}));
+}
+function evalInit(){
+  const ev=$("evalSel").value; const pk=paquete(ev); S.pk=pk;
+  $("semilla").textContent="semilla de orden "+SEM[ev];
+  const listos=S.reg.length===16;
+  $("msgEval").textContent=listos?"La condición de cada planificación queda oculta para el evaluador; solo la investigadora conserva la clave.":"Para armar el paquete deben existir las 16 generaciones (pestaña 2, «Generar las 16»).";
+  const done=Object.keys(S.ev[ev]||{}).length;
+  $("progreso").textContent=done+" / 16 evaluadas";
+  $("listaEval").innerHTML=listos?pk.map((p,k)=>{const ok=S.ev[ev]&&S.ev[ev][p.d+p.cond];
+    return `<li><button data-k="${k}" aria-pressed="${S.cur===k}"><span class="code">${p.cod}</span><span>${D[p.d].c}</span><span class="pill ${ok?"ok":"warn"}">${ok?"Lista":"Pendiente"}</span></button></li>`}).join(""):'<li class="small">Paquete no disponible.</li>';
+  $("listaEval").querySelectorAll("button").forEach(b=>b.onclick=()=>{S.cur=+b.dataset.k;abrir();evalInit();});
+}
+function abrir(){
+  const ev=$("evalSel").value, p=S.pk[S.cur], d=D[p.d], r=S.reg.find(x=>x.d===p.d&&x.cond===p.cond);
+  $("e-titulo").textContent=p.cod+" · destreza "+d.c;
+  $("e-texto").textContent=r.resp;
+  const prev=(S.ev[ev]||{})[p.d+p.cond]||[];
+  $("rubrica").innerHTML=DIMS.map((m,i)=>`<fieldset class="dim"><legend><b>${i+1}. ${m[0]}</b></legend><div class="small">${m[1]}</div><div class="scale">${[1,2,3,4].map(v=>`<label><input type="radio" name="d${i}" value="${v}" ${prev[i]===v?"checked":""} required><span>${v}</span></label>`).join("")}</div></fieldset>`).join("")
+   +`<label class="small" for="coment">Comentario (opcional)</label><textarea id="coment" style="min-height:60px"></textarea><div class="row"><button class="btn" type="submit">Guardar evaluación</button><span class="small" id="msgR"></span></div>`;
+}
+$("rubrica").addEventListener("submit",e=>{e.preventDefault();
+  const ev=$("evalSel").value,p=S.pk[S.cur];const f=new FormData(e.target);
+  const v=[0,1,2,3,4].map(i=>+f.get("d"+i));
+  (S.ev[ev]=S.ev[ev]||{})[p.d+p.cond]=v; $("msgR").textContent="Guardada."; evalInit(); resultados();});
+$("evalSel").onchange=()=>{S.cur=null;$("e-titulo").textContent="Seleccione una planificación";$("e-texto").textContent="";$("rubrica").innerHTML="";evalInit();};
+
+/* ---------- estadística ---------- */
+function median(a){const s=[...a].sort((x,y)=>x-y),n=s.length;return n%2?s[(n-1)/2]:(s[n/2-1]+s[n/2])/2;}
+function wilcoxon(x,y){ // exacta, bilateral; descarta diferencias nulas; rangos promedio en empates
+  const d=x.map((v,i)=>v-y[i]).filter(v=>v!==0), n=d.length;
+  if(!n) return {n:0,W:0,p:1,r:0};
+  const a=d.map((v,i)=>({i,a:Math.abs(v)})).sort((p,q)=>p.a-q.a), rk=Array(n);
+  for(let i=0;i<n;){let j=i;while(j+1<n&&a[j+1].a===a[i].a)j++;const m=(i+j+2)/2;for(let k=i;k<=j;k++)rk[a[k].i]=m;i=j+1;}
+  const Wp=d.reduce((s,v,i)=>s+(v>0?rk[i]:0),0), T=n*(n+1)/2;
+  let le=0,ge=0,tot=1<<n;
+  for(let m=0;m<tot;m++){let w=0;for(let i=0;i<n;i++)if(m>>i&1)w+=rk[i];if(w<=Wp+1e-9)le++;if(w>=Wp-1e-9)ge++;}
+  return {n,W:Wp,p:Math.min(1,2*Math.min(le,ge)/tot),r:(2*Wp-T)/T};
+}
+function kripOrdinal(units){ // units: arrays de valores (1-4) por unidad
+  const V=[1,2,3,4], o={}; V.forEach(c=>V.forEach(k=>o[c+"_"+k]=0));
+  units.forEach(u=>{const m=u.length;if(m<2)return;for(let i=0;i<m;i++)for(let j=0;j<m;j++)if(i!==j)o[u[i]+"_"+u[j]]+=1/(m-1);});
+  const nc={};V.forEach(c=>nc[c]=V.reduce((s,k)=>s+o[c+"_"+k],0));const N=V.reduce((s,c)=>s+nc[c],0);
+  const dl=(c,k)=>{if(c===k)return 0;const lo=Math.min(c,k),hi=Math.max(c,k);let s=0;for(let g=lo;g<=hi;g++)s+=nc[g];return Math.pow(s-(nc[lo]+nc[hi])/2,2);};
+  let Do=0,De=0;V.forEach(c=>V.forEach(k=>{Do+=o[c+"_"+k]*dl(c,k);De+=nc[c]*nc[k]*dl(c,k);}));
+  return De===0?1:1-(N-1)*Do/De;
+}
+/* puntuaciones simuladas (solo demostración) */
+function simulado(){
+  const r=rng(77), out={};
+  ["E1","E2","E3"].forEach(e=>{out[e]={};D.forEach((d,i)=>["ZS","RAG"].forEach(c=>{
+    out[e][i+c]=[0,1,2,3,4].map(k=>{let b=c==="RAG"?(k===0?3.3:3.0):(k===0?2.4:2.7);b+=(r()-.5)*1.4;return Math.max(1,Math.min(4,Math.round(b)));});}));});
+  return out;
+}
+const SIM=simulado();
+function dato(e,key){return (S.ev[e]&&S.ev[e][key])||SIM[e][key];}
+function resultados(){
+  const E=["E1","E2","E3"], al={ZS:[],RAG:[]}, ca={ZS:[],RAG:[]};
+  D.forEach((d,i)=>["ZS","RAG"].forEach(c=>{
+    const v=E.map(e=>dato(e,i+c));
+    al[c].push(median(v.map(x=>x[0]))); ca[c].push(median(v.map(x=>(x[1]+x[2]+x[3]+x[4])/4)));}));
+  const w1=wilcoxon(al.RAG,al.ZS), w2=wilcoxon(ca.RAG,ca.ZS);
+  const pares1=al.RAG.filter((v,i)=>v>al.ZS[i]).length, pares2=ca.RAG.filter((v,i)=>v>ca.ZS[i]).length;
+  const unitsA=[],unitsAll=[];
+  D.forEach((d,i)=>["ZS","RAG"].forEach(c=>{unitsA.push(E.map(e=>dato(e,i+c)[0]));for(let k=0;k<5;k++)unitsAll.push(E.map(e=>dato(e,i+c)[k]));}));
+  const a1=kripOrdinal(unitsA), a2=kripOrdinal(unitsAll);
+  const f=x=>x.toFixed(2).replace(".",","), fp=x=>x.toFixed(3).replace(".",",");
+  const kp=(t,v,s)=>`<div class="card kpi"><div class="label">${t}</div><div class="v">${v}</div><div class="small">${s}</div></div>`;
+  $("kpis").innerHTML=
+    kp("Alineación · pares a favor de RAG",pares1+" de 8",`Dif. de medianas ${f(median(al.RAG)-median(al.ZS))} · p exacto ${fp(w1.p)} · r ${f(w1.r)}`)+
+    kp("Calidad · pares a favor de RAG",pares2+" de 8",`Dif. de medianas ${f(median(ca.RAG)-median(ca.ZS))} · p exacto ${fp(w2.p)} · r ${f(w2.r)}`)+
+    kp("Concordancia (alfa ordinal)",f(a1),`Dimensión 1 · todas las dimensiones: ${f(a2)}`)+
+    kp("Lectura del alfa",a1>=.8?"Aceptable":a1>=.667?"Provisional":"Baja",a1<.667?"Revisar cualitativamente las de mayor discrepancia":"Umbrales 0,667 y 0,800 [14]");
+  $("g1").innerHTML=chart(al); $("g2").innerHTML=chart(ca);
+  $("tPares").innerHTML=D.map((d,i)=>`<tr><td class="mono">${d.c}</td><td>${f(al.ZS[i])}</td><td>${f(al.RAG[i])}</td><td>${f(ca.ZS[i])}</td><td>${f(ca.RAG[i])}</td></tr>`).join("");
+}
+function chart(s){ // gráfico de pendientes ZS→RAG por destreza, escala 1-4
+  const W=420,H=220,L=40,R=20,T=14,B=28,y=v=>T+(4-v)/3*(H-T-B),x0=L+40,x1=W-R-60;
+  let g=`<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Puntuación por destreza en cada condición">`;
+  [1,2,3,4].forEach(v=>g+=`<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L-8}" y="${y(v)+4}" text-anchor="end">${v}</text>`);
+  g+=`<text x="${x0}" y="${H-8}" text-anchor="middle">Zero-shot</text><text x="${x1}" y="${H-8}" text-anchor="middle">RAG</text>`;
+  s.ZS.forEach((v,i)=>{const u=s.RAG[i],col=u>v?"var(--rag)":u<v?"var(--zs)":"var(--muted)";
+    g+=`<line x1="${x0}" x2="${x1}" y1="${y(v)}" y2="${y(u)}" stroke="${col}" stroke-width="2" opacity=".8"/><circle cx="${x0}" cy="${y(v)}" r="4" fill="var(--zs)"/><circle cx="${x1}" cy="${y(u)}" r="4" fill="var(--rag)"/>`;});
+  return g+`</svg><p class="small">Cada línea es una destreza. Color naranja: RAG mayor; azul: zero-shot mayor; gris: empate.</p>`;
+}
+
+/* ---------- navegación ---------- */
+const VISTAS=["generacion","registro","evaluacion","resultados"];
+function ruta(){const h=location.hash.slice(1);const v=VISTAS.includes(h)?h:"generacion";
+  VISTAS.forEach(x=>$("v-"+x).classList.toggle("hide",x!==v));
+  document.querySelectorAll("nav a").forEach(a=>a.setAttribute("aria-current",a.getAttribute("href")==="#"+v?"page":"false"));
+  if(v==="evaluacion")evalInit(); if(v==="resultados")resultados(); if(v==="registro")registro();}
+window.addEventListener("hashchange",ruta);
+$("base").value=BASE; pintar(); registro(); ruta();
+window.__test={wilcoxon,kripOrdinal,median,S,D};
+</script>
+</body>
+</html>
